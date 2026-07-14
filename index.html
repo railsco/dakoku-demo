@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>トラック入退場 受付（デモ）</title>
+<style>
+  :root { --ink:#163445; --accent:#11688A; --line:#D5E6EE; --muted:#5E7C8C; }
+  * { margin:0; padding:0; box-sizing:border-box; font-family:-apple-system,"Hiragino Sans","Yu Gothic",sans-serif; }
+  body { background:#fff; color:var(--ink); padding:24px 16px 60px; }
+  main { max-width:640px; margin:0 auto; }
+  .demoband { max-width:640px; margin:0 auto 20px; font-size:13px; color:var(--muted); display:flex; justify-content:space-between; }
+  .demoband a { color:var(--muted); }
+  header { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:28px; }
+  h1 { font-size:22px; font-weight:700; }
+  #clock { font-size:22px; font-weight:700; color:var(--accent); font-variant-numeric:tabular-nums; }
+  label { display:block; font-size:13px; color:var(--muted); margin:16px 0 6px; }
+  input { width:100%; font-size:16px; padding:14px; border:1px solid var(--line); border-radius:8px; }
+  input:focus { outline:2px solid var(--accent); border-color:transparent; }
+  .seg { display:flex; gap:8px; }
+  .seg button { flex:1; font-size:16px; padding:14px 0; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); }
+  .seg button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  #checkin { width:100%; font-size:22px; font-weight:700; padding:18px 0; margin-top:24px; border:none; border-radius:8px; background:var(--accent); color:#fff; }
+  #checkin:disabled { opacity:.4; }
+  h2 { font-size:16px; margin:40px 0 12px; }
+  h2 small { font-weight:400; color:var(--muted); font-size:13px; margin-left:8px; }
+  .truck { display:flex; align-items:center; gap:12px; padding:14px 0; border-bottom:1px solid var(--line); }
+  .truck .info { flex:1; font-size:16px; }
+  .truck .meta { font-size:13px; color:var(--muted); margin-top:2px; }
+  .truck .out { font-size:16px; font-weight:700; padding:12px 20px; border:1px solid var(--accent); border-radius:8px; background:#fff; color:var(--accent); }
+  table { width:100%; border-collapse:collapse; }
+  th { font-size:13px; font-weight:400; color:var(--muted); text-align:left; padding:6px 8px 6px 0; border-bottom:1px solid var(--ink); }
+  td { font-size:13px; padding:8px 8px 8px 0; border-bottom:1px solid var(--line); }
+  .empty { font-size:13px; color:var(--muted); padding:12px 0; }
+</style>
+</head>
+<body>
+<div class="demoband"><span>デモ版 — 記録はこの端末内のみ（本番はスプレッドシートに自動蓄積）</span><a href="#" id="reset">リセット</a></div>
+<main>
+  <header><h1>トラック入退場 受付</h1><div id="clock">--:--</div></header>
+
+  <label>運送会社</label>
+  <input id="company" type="text" autocomplete="off">
+  <label>車両番号（下4桁）</label>
+  <input id="vehicle" type="text" inputmode="numeric" autocomplete="off">
+  <label>用件</label>
+  <div class="seg" id="purpose">
+    <button type="button" data-v="入荷">入荷</button>
+    <button type="button" data-v="出荷">出荷</button>
+    <button type="button" data-v="その他">その他</button>
+  </div>
+  <button id="checkin">入場を記録</button>
+
+  <h2>場内のトラック<small id="onsiteCount"></small></h2>
+  <div id="onsite"></div>
+
+  <h2>本日の退場済み</h2>
+  <div id="done"></div>
+</main>
+
+<script>
+  // ---- デモ用バックエンド（localStorage。本番は Code.gs + Index.html） ----
+  var KEY = 'amw-dakoku-demo';
+  function load() { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { return []; } }
+  function save(list) { localStorage.setItem(KEY, JSON.stringify(list)); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function hm(ms) { var d = new Date(ms); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+  function todayStr() { var d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function buildStatus() {
+    var onsite = [], done = [];
+    load().forEach(function (r) {
+      if (r.date !== todayStr()) return;
+      var rec = { id: r.id, company: r.company, vehicle: r.vehicle, purpose: r.purpose, inTime: hm(r.inMs), inMs: r.inMs };
+      if (r.outMs) { rec.outTime = hm(r.outMs); rec.stayMin = Math.max(1, Math.round((r.outMs - r.inMs) / 60000)); done.push(rec); }
+      else onsite.push(rec);
+    });
+    done.reverse();
+    return { onsite: onsite, done: done };
+  }
+  var Backend = {
+    getStatus: function () { return Promise.resolve(buildStatus()); },
+    checkIn: function (d) {
+      var list = load();
+      list.push({ id: Math.random().toString(36).slice(2, 10), date: todayStr(), company: d.company, vehicle: d.vehicle, purpose: d.purpose, inMs: Date.now(), outMs: null });
+      save(list);
+      return Promise.resolve(buildStatus());
+    },
+    checkOut: function (id) {
+      var list = load();
+      list.forEach(function (r) { if (r.id === id && !r.outMs) r.outMs = Date.now(); });
+      save(list);
+      return Promise.resolve(buildStatus());
+    },
+  };
+  document.getElementById('reset').onclick = function (e) {
+    e.preventDefault();
+    localStorage.removeItem(KEY);
+    Backend.getStatus().then(apply);
+  };
+</script>
+<script>
+  // ---- 共通UIロジック（Index.htmlと同一） ----
+  var state = { onsite: [], done: [] };
+  var $ = function (id) { return document.getElementById(id); };
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function fmtElapsed(ms) {
+    var min = Math.max(1, Math.round(ms / 60000));
+    return min < 60 ? min + '分' : Math.floor(min / 60) + '時間' + (min % 60) + '分';
+  }
+  function esc(s) { var d = document.createElement('div'); d.textContent = String(s == null ? '' : s); return d.innerHTML; }
+
+  function tickClock() {
+    var d = new Date();
+    $('clock').textContent = pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  function render() {
+    var now = Date.now();
+    $('onsiteCount').textContent = state.onsite.length ? state.onsite.length + '台' : '';
+    $('onsite').innerHTML = state.onsite.length
+      ? state.onsite.map(function (r) {
+          return '<div class="truck"><div class="info">' + esc(r.company) + '　' + esc(r.vehicle) +
+            '<div class="meta">' + esc(r.purpose) + ' ｜ 入場 ' + esc(r.inTime) +
+            (r.inMs ? ' ｜ 経過 ' + fmtElapsed(now - r.inMs) : '') + '</div></div>' +
+            '<button class="out" data-id="' + esc(r.id) + '">退場</button></div>';
+        }).join('')
+      : '<div class="empty">現在、場内にトラックはいません</div>';
+    $('done').innerHTML = state.done.length
+      ? '<table><tr><th>運送会社</th><th>車両</th><th>入場</th><th>退場</th><th>滞在</th></tr>' +
+        state.done.map(function (r) {
+          return '<tr><td>' + esc(r.company) + '</td><td>' + esc(r.vehicle) + '</td><td>' + esc(r.inTime) +
+            '</td><td>' + esc(r.outTime) + '</td><td>' + esc(r.stayMin) + '分</td></tr>';
+        }).join('') + '</table>'
+      : '<div class="empty">まだありません</div>';
+    Array.prototype.forEach.call(document.querySelectorAll('.out'), function (b) {
+      b.onclick = function () {
+        b.disabled = true;
+        Backend.checkOut(b.getAttribute('data-id')).then(apply);
+      };
+    });
+  }
+
+  function apply(st) { state = st; render(); }
+
+  var purposeVal = '入荷';
+  Array.prototype.forEach.call(document.querySelectorAll('#purpose button'), function (b, i) {
+    if (i === 0) b.classList.add('on');
+    b.onclick = function () {
+      purposeVal = b.getAttribute('data-v');
+      Array.prototype.forEach.call(document.querySelectorAll('#purpose button'), function (x) { x.classList.remove('on'); });
+      b.classList.add('on');
+    };
+  });
+
+  $('checkin').onclick = function () {
+    var company = $('company').value.trim();
+    var vehicle = $('vehicle').value.trim();
+    if (!company || !vehicle) { alert('運送会社と車両番号を入力してください'); return; }
+    $('checkin').disabled = true;
+    Backend.checkIn({ company: company, vehicle: vehicle, purpose: purposeVal }).then(function (st) {
+      $('company').value = ''; $('vehicle').value = '';
+      $('checkin').disabled = false;
+      apply(st);
+    });
+  };
+
+  tickClock();
+  setInterval(tickClock, 15000);
+  setInterval(render, 60000);
+  Backend.getStatus().then(apply);
+</script>
+</body>
+</html>
